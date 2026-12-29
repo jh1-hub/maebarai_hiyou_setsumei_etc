@@ -1,0 +1,6 @@
+{
+  "name": "経過勘定シミュレーター",
+  "description": "日商簿記3級の前払費用・未払費用・未収収益・前受収益について、期間タイムライン、5段階の仕訳、アニメーション、T勘定、年度比較を連動して学べるWebシミュレーター。",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
