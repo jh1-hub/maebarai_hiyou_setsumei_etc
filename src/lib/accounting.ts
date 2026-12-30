@@ -1605,6 +1605,7 @@ export function buildTAccounts(
   } else {
     // Year 2: P&L resets to 0! BS accrual account carries forward Year 1 ending balance.
     plAccount.resetNotice = '翌期首のため前年の残高は0円にリセット';
+    cashAccount.resetNotice = '前期までの残高は省略しています';
     const y1Summary = sim.yearSummaries[0];
     if (y1Summary && y1Summary.endingBSAmount > 0 && y1Summary.endingBSAccount) {
       const carrySide: 'debit' | 'credit' =
@@ -1722,12 +1723,120 @@ export function applyAdjustmentMonths(
   const newEnd = addMonthsToEndDate(newStart, durationMonths);
   const newCash = isDeferral ? newStart : newEnd;
 
-  return {
+  return normalizeCashDate({
     ...inputs,
     startDate: newStart,
     endDate: newEnd,
     cashDate: newCash,
+  });
+}
+
+export interface AllowedCashDateRange {
+  fyStart: string;
+  fyEnd: string;
+  min?: string;
+  max?: string;
+  label: string;
+}
+
+/**
+ * Returns the valid cashDate range matching the selected accrual tab (`inputs.type`).
+ * "当期末" is the first fiscal year-end on or after `startDate`.
+ * - 前払費用・前受収益: [当期首, 当期末]
+ * - 未払費用・未収収益: [当期末の翌日, ∞)
+ */
+export function getAllowedCashDateRange(
+  inputs: Pick<
+    SimulatorInputs,
+    'type' | 'startDate' | 'fiscalYearEndMonth' | 'fiscalYearEndDay'
+  >
+): AllowedCashDateRange | null {
+  const startObj = parseDateUTC(inputs.startDate);
+  if (!startObj) return null;
+
+  let fyEndYear = startObj.getUTCFullYear();
+  let fyEndObj = getFiscalYearEndDate(
+    fyEndYear,
+    inputs.fiscalYearEndMonth,
+    inputs.fiscalYearEndDay
+  );
+  if (fyEndObj < startObj) {
+    fyEndYear += 1;
+    fyEndObj = getFiscalYearEndDate(
+      fyEndYear,
+      inputs.fiscalYearEndMonth,
+      inputs.fiscalYearEndDay
+    );
+  }
+  const prevFyEndObj = getFiscalYearEndDate(
+    fyEndYear - 1,
+    inputs.fiscalYearEndMonth,
+    inputs.fiscalYearEndDay
+  );
+  const fyStartObj = addDaysUTC(prevFyEndObj, 1);
+  const fyNextStartObj = addDaysUTC(fyEndObj, 1);
+
+  const fyStart = formatDateISO(fyStartObj);
+  const fyEnd = formatDateISO(fyEndObj);
+  const fyNextStart = formatDateISO(fyNextStartObj);
+
+  const isDeferral = inputs.type === 'prepaid' || inputs.type === 'unearned';
+  if (isDeferral) {
+    return {
+      fyStart,
+      fyEnd,
+      min: fyStart,
+      max: fyEnd,
+      label: `選べる範囲：${formatDateShort(fyStart)}〜${formatDateShort(fyEnd)}（当期中）`,
+    };
+  }
+  return {
+    fyStart,
+    fyEnd,
+    min: fyNextStart,
+    label: `選べる範囲：${formatDateShort(fyNextStart)}以降（当期末の翌日以降）`,
   };
+}
+
+/**
+ * Automatically adjusts `cashDate` when it falls outside the range allowed
+ * for the selected accrual type relative to the current fiscal year.
+ * - 前払費用・前受収益 -> `startDate`
+ * - 未払費用・未収収益 -> `endDate` (or `当期末の翌日` if `endDate <= 当期末`)
+ */
+export function normalizeCashDate(inputs: SimulatorInputs): SimulatorInputs {
+  const range = getAllowedCashDateRange(inputs);
+  const cashObj = parseDateUTC(inputs.cashDate);
+  if (!range || !cashObj) return inputs;
+
+  const fyStartObj = parseDateUTC(range.fyStart)!;
+  const fyEndObj = parseDateUTC(range.fyEnd)!;
+  const fyNextStartObj = addDaysUTC(fyEndObj, 1);
+  const isDeferral = inputs.type === 'prepaid' || inputs.type === 'unearned';
+
+  if (isDeferral) {
+    if (cashObj < fyStartObj || cashObj > fyEndObj) {
+      return {
+        ...inputs,
+        cashDate: inputs.startDate,
+      };
+    }
+    return inputs;
+  }
+
+  // Accrued (未払費用・未収収益): must be on or after 当期末 + 1 day
+  if (cashObj < fyNextStartObj) {
+    const endObj = parseDateUTC(inputs.endDate);
+    const nextCash =
+      endObj && endObj >= fyNextStartObj
+        ? inputs.endDate
+        : formatDateISO(fyNextStartObj);
+    return {
+      ...inputs,
+      cashDate: nextCash,
+    };
+  }
+  return inputs;
 }
 
 /**

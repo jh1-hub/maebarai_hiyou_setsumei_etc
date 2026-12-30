@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   SimulationResult,
+  allocateProportionally,
   daysInMonthUTC,
   formatDateJP,
   formatDateShort,
@@ -62,10 +63,6 @@ function buildMonthBlocks(sim: SimulationResult): MonthBreakdownItem[] {
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
       for (const seg of matchedSegments) {
-        const shareWeight =
-          sim.inputs.calcMethod === 'daily'
-            ? seg.days / Math.max(1, sim.contractTotalDays)
-            : (seg.days / dim) / Math.max(1e-9, sim.contractMonthWeight);
         blocks.push({
           key: `${cy}-${cm}-${seg.period.index}`,
           year: cy,
@@ -75,7 +72,7 @@ function buildMonthBlocks(sim: SimulationResult): MonthBreakdownItem[] {
           daysCovered: seg.days,
           daysInMonth: dim,
           isPartial: seg.days < dim,
-          estimatedAmount: Math.round(sim.effectiveTotalAmount * shareWeight),
+          estimatedAmount: 0,
         });
       }
     }
@@ -85,6 +82,28 @@ function buildMonthBlocks(sim: SimulationResult): MonthBreakdownItem[] {
       cm = 1;
       cy += 1;
     }
+  }
+
+  // Allocate exact integer yen per fiscal period so 當期 tiles sum to currentPeriodAmount
+  // and 翌期以降 tiles sum to subsequentPeriodAmount.
+  const weightOf = (b: MonthBreakdownItem) =>
+    sim.inputs.calcMethod === 'daily'
+      ? b.daysCovered
+      : b.daysCovered / b.daysInMonth;
+
+  const periodIndices = Array.from(new Set(blocks.map((b) => b.periodIndex)));
+  for (const pIdx of periodIndices) {
+    const seg = sim.timelineSegments.find((s) => s.periodIndex === pIdx);
+    const targetAmt =
+      seg?.amount ?? (pIdx === 0 ? sim.currentPeriodAmount : 0);
+    const groupBlocks = blocks.filter((b) => b.periodIndex === pIdx);
+    const allocated = allocateProportionally(
+      targetAmt,
+      groupBlocks.map(weightOf)
+    );
+    groupBlocks.forEach((b, i) => {
+      b.estimatedAmount = allocated[i] ?? 0;
+    });
   }
 
   return blocks;
@@ -170,10 +189,13 @@ export const MonthGridCalculator: React.FC<MonthGridCalculatorProps> = ({
             : '翌期分'}
         </span>
         <span className="text-[10px] font-mono tabular-nums opacity-85 leading-none mt-0.5">
-          {b.isPartial
-            ? `${b.daysCovered}日分`
-            : b.estimatedAmount.toLocaleString('ja-JP')}
+          {b.estimatedAmount.toLocaleString('ja-JP')}
         </span>
+        {b.isPartial && (
+          <span className="text-[9px] font-mono opacity-70 leading-none">
+            ({b.daysCovered}日)
+          </span>
+        )}
       </div>
     );
   };
@@ -482,30 +504,70 @@ export const MonthGridCalculator: React.FC<MonthGridCalculatorProps> = ({
               3.
             </span>
             <span className="tabular-nums">
-              {isDaily ? (
-                <>
-                  日割で計算すると：
-                  <strong className="font-mono">
-                    {formatYen(sim.effectiveTotalAmount)} ×{' '}
-                    {isDeferral ? laterDaysCount : curDaysCount}日 ÷{' '}
-                    {sim.contractTotalDays}日 ＝{' '}
-                    {formatYen(targetAccrualAmount)}
-                  </strong>
-                  （これが <strong>{targetAccrualName}</strong> の金額です）
-                </>
-              ) : (
-                <>
-                  1か月分の金額を掛けると：
-                  <strong className="font-mono">
-                    {formatYen(sim.effectiveMonthlyAmount)}／月 ×{' '}
-                    {formatMonthsJP(
-                      isDeferral ? laterMonthsCount : curMonthsCount
-                    )}{' '}
-                    ＝ {formatYen(targetAccrualAmount)}
-                  </strong>
-                  （これが <strong>{targetAccrualName}</strong> の金額です）
-                </>
-              )}
+              {(() => {
+                const targetDays = isDeferral ? laterDaysCount : curDaysCount;
+                const targetMonths = isDeferral
+                  ? laterMonthsCount
+                  : curMonthsCount;
+                if (isDaily) {
+                  const exactDaily =
+                    (sim.effectiveTotalAmount * targetDays) /
+                    Math.max(1, sim.contractTotalDays);
+                  const hasRounding =
+                    Math.abs(exactDaily - targetAccrualAmount) > 1e-6;
+                  return (
+                    <>
+                      日割で計算すると：
+                      <strong className="font-mono">
+                        {formatYen(sim.effectiveTotalAmount)} × {targetDays}日 ÷{' '}
+                        {sim.contractTotalDays}日 ＝{' '}
+                        {formatYen(targetAccrualAmount)}
+                      </strong>
+                      {hasRounding && '（端数調整あり）'}
+                      （これが <strong>{targetAccrualName}</strong> の金額です）
+                    </>
+                  );
+                }
+
+                const monthlyProduct =
+                  sim.effectiveMonthlyAmount * targetMonths;
+                const useTotalFormula =
+                  sim.inputs.amountInputMode === 'total' ||
+                  Math.abs(monthlyProduct - targetAccrualAmount) > 1e-6;
+
+                if (useTotalFormula) {
+                  const exactMonthly =
+                    (sim.effectiveTotalAmount * targetMonths) /
+                    Math.max(1e-9, sim.contractMonthWeight);
+                  const hasRounding =
+                    Math.abs(exactMonthly - targetAccrualAmount) > 1e-6;
+                  return (
+                    <>
+                      総額から按分して計算すると：
+                      <strong className="font-mono">
+                        {formatYen(sim.effectiveTotalAmount)} ×{' '}
+                        {formatMonthsJP(targetMonths)} ÷{' '}
+                        {formatMonthsJP(sim.contractMonthWeight)} ＝{' '}
+                        {formatYen(targetAccrualAmount)}
+                      </strong>
+                      {hasRounding && '（端数調整あり）'}
+                      （これが <strong>{targetAccrualName}</strong> の金額です）
+                    </>
+                  );
+                }
+
+                return (
+                  <>
+                    1か月分の金額を掛けると：
+                    <strong className="font-mono">
+                      {formatYen(sim.effectiveMonthlyAmount)}／月 ×{' '}
+                      {formatMonthsJP(targetMonths)} ＝{' '}
+                      {formatYen(targetAccrualAmount)}
+                    </strong>
+                    （これが <strong>{targetAccrualName}</strong> の金額です）
+                  </>
+                );
+              })()}
             </span>
           </li>
 

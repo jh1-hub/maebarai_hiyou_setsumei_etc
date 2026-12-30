@@ -11,6 +11,7 @@ import {
   formatMonthsJP,
   formatYen,
   getAccrualAccountName,
+  getAllowedCashDateRange,
   getCompatibleAccounts,
   parseDateUTC,
 } from '../lib/accounting';
@@ -139,6 +140,7 @@ export const InputPanel: React.FC<InputPanelProps> = ({
     Math.abs(contractMonthWeight - m) < 0.05;
 
   const maxFyDay = daysInMonthUTC(2026, inputs.fiscalYearEndMonth);
+  const allowedCashRange = getAllowedCashDateRange(inputs);
 
   return (
     <section
@@ -455,9 +457,16 @@ export const InputPanel: React.FC<InputPanelProps> = ({
           <input
             type="date"
             value={inputs.cashDate}
+            min={allowedCashRange?.min}
+            max={allowedCashRange?.max}
             onChange={(e) => onChange({ ...inputs, cashDate: e.target.value })}
             className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
+          {allowedCashRange && (
+            <p className="text-[11px] text-slate-500 tabular-nums">
+              {allowedCashRange.label}
+            </p>
+          )}
           {getFieldError('cashDate') && (
             <p className="text-xs text-red-700">{getFieldError('cashDate')}</p>
           )}

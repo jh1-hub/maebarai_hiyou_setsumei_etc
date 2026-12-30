@@ -11,8 +11,7 @@ import {
   formatYen,
   getCurrentAdjustmentMonths,
   getDefaultAccountForType,
-  getFiscalYearEndDate,
-  parseDateUTC,
+  normalizeCashDate,
   runSimulation,
 } from './lib/accounting';
 import { InputPanel } from './components/InputPanel';
@@ -70,7 +69,7 @@ export default function App() {
   }, [isPlaying, activeStep]);
 
   const handleInputsChange = (next: SimulatorInputs) => {
-    setInputs(next);
+    setInputs(normalizeCashDate(next));
   };
 
   const handleSwitchType = (nextType: AccrualType) => {
@@ -90,52 +89,30 @@ export default function App() {
         mapped === '受取保険料' ? getDefaultAccountForType(nextType) : mapped;
     }
 
-    let nextCashDate = inputs.cashDate;
-    const startObj = parseDateUTC(inputs.startDate);
-    const cashObj = parseDateUTC(inputs.cashDate);
-    if (startObj && cashObj) {
-      let fyEnd = getFiscalYearEndDate(
-        startObj.getUTCFullYear(),
-        inputs.fiscalYearEndMonth,
-        inputs.fiscalYearEndDay
-      );
-      if (fyEnd < startObj) {
-        fyEnd = getFiscalYearEndDate(
-          startObj.getUTCFullYear() + 1,
-          inputs.fiscalYearEndMonth,
-          inputs.fiscalYearEndDay
-        );
-      }
-      if (nextType === 'prepaid' || nextType === 'unearned') {
-        if (cashObj > startObj) {
-          nextCashDate = inputs.startDate;
-        }
-      } else if (cashObj <= fyEnd) {
-        nextCashDate = inputs.endDate;
-      }
-    }
-
-    setInputs({
-      ...inputs,
-      type: nextType,
-      baseAccount: nextBase,
-      cashDate: nextCashDate,
-    });
+    setInputs(
+      normalizeCashDate({
+        ...inputs,
+        type: nextType,
+        baseAccount: nextBase,
+      })
+    );
     setActiveStep(2);
   };
 
   const handleApplyPreset = (presetInputs: Partial<SimulatorInputs>) => {
     setIsPlaying(false);
-    setInputs({
-      ...INITIAL_INPUTS,
-      ...presetInputs,
-    });
+    setInputs(
+      normalizeCashDate({
+        ...INITIAL_INPUTS,
+        ...presetInputs,
+      })
+    );
     setActiveStep(2);
   };
 
   const handleResetAll = () => {
     setIsPlaying(false);
-    setInputs(INITIAL_INPUTS);
+    setInputs(normalizeCashDate(INITIAL_INPUTS));
     setActiveStep(2);
   };
 
@@ -178,11 +155,11 @@ export default function App() {
         prev.fiscalYearEndDay >= 28
           ? maxDay
           : Math.min(prev.fiscalYearEndDay, maxDay);
-      return {
+      return normalizeCashDate({
         ...prev,
         fiscalYearEndMonth: month,
         fiscalYearEndDay: nextDay,
-      };
+      });
     });
   };
 
@@ -300,7 +277,7 @@ export default function App() {
             onNext={handleNextStep}
             onChangeAdjustMonths={(m) => {
               setIsPlaying(false);
-              setInputs((prev) => applyAdjustmentMonths(prev, m));
+              setInputs((prev) => normalizeCashDate(applyAdjustmentMonths(prev, m)));
             }}
             onChangeFiscalMonth={handleChangeFiscalMonth}
             onNavigate={setPage}
@@ -340,7 +317,9 @@ export default function App() {
               onChange={handleInputsChange}
               onChangeAdjustMonths={(m) => {
                 setIsPlaying(false);
-                setInputs((prev) => applyAdjustmentMonths(prev, m));
+                setInputs((prev) =>
+                  normalizeCashDate(applyAdjustmentMonths(prev, m))
+                );
               }}
               onApplyPreset={handleApplyPreset}
             />
