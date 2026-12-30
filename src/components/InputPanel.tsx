@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ACCRUAL_TYPE_META,
+  AllowedCashDateRange,
   PRESET_CASES,
   SETTLEMENT_ACCOUNTS,
   SimulatorInputs,
@@ -13,8 +14,32 @@ import {
   getAccrualAccountName,
   getAllowedCashDateRange,
   getCompatibleAccounts,
+  normalizeCashDate,
   parseDateUTC,
 } from '../lib/accounting';
+
+function isYearAtLeast1900(dateStr: string): boolean {
+  const dt = parseDateUTC(dateStr);
+  return dt !== null && dt.getUTCFullYear() >= 1900;
+}
+
+function isWithinAllowedCashRange(
+  dateStr: string,
+  range: AllowedCashDateRange | null
+): boolean {
+  if (!range) return true;
+  const dt = parseDateUTC(dateStr);
+  if (!dt) return false;
+  if (range.min) {
+    const minDt = parseDateUTC(range.min);
+    if (minDt && dt < minDt) return false;
+  }
+  if (range.max) {
+    const maxDt = parseDateUTC(range.max);
+    if (maxDt && dt > maxDt) return false;
+  }
+  return true;
+}
 
 interface InputPanelProps {
   inputs: SimulatorInputs;
@@ -47,6 +72,24 @@ export const InputPanel: React.FC<InputPanelProps> = ({
     inputs.baseAccount
   );
   const meta = ACCRUAL_TYPE_META[inputs.type];
+  const allowedCashRange = getAllowedCashDateRange(inputs);
+
+  // Local drafts so typing a 4-digit year digit-by-digit never triggers premature clamping
+  const [startDateDraft, setStartDateDraft] = useState(inputs.startDate);
+  const [endDateDraft, setEndDateDraft] = useState(inputs.endDate);
+  const [cashDateDraft, setCashDateDraft] = useState(inputs.cashDate);
+
+  useEffect(() => {
+    setStartDateDraft(inputs.startDate);
+  }, [inputs.startDate]);
+
+  useEffect(() => {
+    setEndDateDraft(inputs.endDate);
+  }, [inputs.endDate]);
+
+  useEffect(() => {
+    setCashDateDraft(inputs.cashDate);
+  }, [inputs.cashDate]);
 
   const getFieldError = (field: string) =>
     errors.find((e) => e.field === field)?.message;
@@ -140,7 +183,32 @@ export const InputPanel: React.FC<InputPanelProps> = ({
     Math.abs(contractMonthWeight - m) < 0.05;
 
   const maxFyDay = daysInMonthUTC(2026, inputs.fiscalYearEndMonth);
-  const allowedCashRange = getAllowedCashDateRange(inputs);
+
+  const commitStartDate = (raw: string) => {
+    if (isYearAtLeast1900(raw)) {
+      updateStartDate(raw);
+    } else if (raw === '') {
+      onChange({ ...inputs, startDate: '' });
+    } else {
+      setStartDateDraft(inputs.startDate);
+    }
+  };
+
+  const commitEndDate = (raw: string) => {
+    if (isYearAtLeast1900(raw)) {
+      onChange({ ...inputs, endDate: raw });
+    } else if (raw === '') {
+      onChange({ ...inputs, endDate: '' });
+    } else {
+      setEndDateDraft(inputs.endDate);
+    }
+  };
+
+  const commitCashDate = (raw: string) => {
+    const normalized = normalizeCashDate({ ...inputs, cashDate: raw });
+    setCashDateDraft(normalized.cashDate);
+    onChange(normalized);
+  };
 
   return (
     <section
@@ -345,8 +413,21 @@ export const InputPanel: React.FC<InputPanelProps> = ({
             <span className="text-xs text-slate-600">開始日</span>
             <input
               type="date"
-              value={inputs.startDate}
-              onChange={(e) => updateStartDate(e.target.value)}
+              value={startDateDraft}
+              onChange={(e) => {
+                const val = e.target.value;
+                setStartDateDraft(val);
+                if (isYearAtLeast1900(val)) {
+                  updateStartDate(val);
+                }
+              }}
+              onBlur={(e) => commitStartDate(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitStartDate(startDateDraft);
+                }
+              }}
               className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
@@ -354,10 +435,21 @@ export const InputPanel: React.FC<InputPanelProps> = ({
             <span className="text-xs text-slate-600">終了日</span>
             <input
               type="date"
-              value={inputs.endDate}
-              onChange={(e) =>
-                onChange({ ...inputs, endDate: e.target.value })
-              }
+              value={endDateDraft}
+              onChange={(e) => {
+                const val = e.target.value;
+                setEndDateDraft(val);
+                if (isYearAtLeast1900(val)) {
+                  onChange({ ...inputs, endDate: val });
+                }
+              }}
+              onBlur={(e) => commitEndDate(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitEndDate(endDateDraft);
+                }
+              }}
               className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </label>
@@ -456,10 +548,26 @@ export const InputPanel: React.FC<InputPanelProps> = ({
           </span>
           <input
             type="date"
-            value={inputs.cashDate}
+            value={cashDateDraft}
             min={allowedCashRange?.min}
             max={allowedCashRange?.max}
-            onChange={(e) => onChange({ ...inputs, cashDate: e.target.value })}
+            onChange={(e) => {
+              const val = e.target.value;
+              setCashDateDraft(val);
+              if (
+                isYearAtLeast1900(val) &&
+                isWithinAllowedCashRange(val, allowedCashRange)
+              ) {
+                onChange({ ...inputs, cashDate: val });
+              }
+            }}
+            onBlur={(e) => commitCashDate(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitCashDate(cashDateDraft);
+              }
+            }}
             className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
           {allowedCashRange && (
